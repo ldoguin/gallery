@@ -26,15 +26,36 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.google.ai.edge.gallery.GalleryEvent
 import com.google.ai.edge.gallery.R
 import com.google.ai.edge.gallery.data.BuiltInTaskId
@@ -75,26 +96,130 @@ fun LlmChatScreen(
   showAudioPicker: Boolean = false,
   getActiveSkills: () -> List<String> = { emptyList() },
 ) {
-  ChatViewWrapper(
-    viewModel = viewModel,
-    modelManagerViewModel = modelManagerViewModel,
-    taskId = taskId,
-    navigateUp = navigateUp,
-    modifier = modifier,
-    onSkillClicked = onSkillClicked,
-    onFirstToken = onFirstToken,
-    onGenerateResponseDone = onGenerateResponseDone,
-    onResetSessionClickedOverride = onResetSessionClickedOverride,
-    composableBelowMessageList = composableBelowMessageList,
-    allowEditingSystemPrompt = allowEditingSystemPrompt,
-    curSystemPrompt = curSystemPrompt,
-    onSystemPromptChanged = onSystemPromptChanged,
-    emptyStateComposable = emptyStateComposable,
-    sendMessageTrigger = sendMessageTrigger,
-    showImagePicker = showImagePicker,
-    showAudioPicker = showAudioPicker,
-    getActiveSkills = getActiveSkills,
-  )
+  val modelManagerUiState by modelManagerViewModel.uiState.collectAsState()
+  val selectedModel = modelManagerUiState.selectedModel
+
+  val sessions by viewModel.sessions.collectAsState()
+  val currentSessionId by viewModel.currentSessionId.collectAsState()
+  val ragEnabled by viewModel.ragEnabled.collectAsState()
+  val embeddingReady by viewModel.embeddingModelRepository.isEmbeddingReadyFlow.collectAsState()
+
+  val drawerState = rememberDrawerState(DrawerValue.Closed)
+  val coroutineScope = rememberCoroutineScope()
+
+  var showEmbeddingPicker by remember { mutableStateOf(false) }
+  if (showEmbeddingPicker) {
+    EmbeddingModelBottomSheet(
+      embeddingModelRepository = viewModel.embeddingModelRepository,
+      onDismiss = { showEmbeddingPicker = false },
+    )
+  }
+
+  var showSearchSheet by remember { mutableStateOf(false) }
+  if (showSearchSheet) {
+    ConversationSearchSheet(
+      viewModel = viewModel,
+      modelId = selectedModel.name,
+      onDismiss = {
+        showSearchSheet = false
+        viewModel.clearSearch()
+      },
+    )
+  }
+
+  ModalNavigationDrawer(
+    drawerState = drawerState,
+    gesturesEnabled = false,
+    drawerContent = {
+      ModalDrawerSheet(modifier = Modifier.width(300.dp)) {
+        ConversationHistoryPanel(
+          sessions = sessions,
+          currentSessionId = currentSessionId,
+          onSessionSelected = { sessionId ->
+            viewModel.switchToSession(sessionId, selectedModel)
+            coroutineScope.launch { drawerState.close() }
+          },
+          onNewSession = {
+            val task = modelManagerViewModel.getTaskById(id = taskId)
+            if (task != null) {
+              viewModel.resetSession(
+                task = task,
+                model = selectedModel,
+                supportImage = showImagePicker,
+                supportAudio = showAudioPicker,
+              )
+            }
+            coroutineScope.launch { drawerState.close() }
+          },
+          onDeleteSession = { sessionId ->
+            viewModel.deleteSession(sessionId, selectedModel)
+          },
+        )
+      }
+    },
+  ) {
+    ChatViewWrapper(
+      viewModel = viewModel,
+      modelManagerViewModel = modelManagerViewModel,
+      taskId = taskId,
+      navigateUp = navigateUp,
+      modifier = modifier,
+      onSkillClicked = onSkillClicked,
+      onFirstToken = onFirstToken,
+      onGenerateResponseDone = onGenerateResponseDone,
+      onResetSessionClickedOverride = onResetSessionClickedOverride,
+      composableBelowMessageList = composableBelowMessageList,
+      allowEditingSystemPrompt = allowEditingSystemPrompt,
+      curSystemPrompt = curSystemPrompt,
+      onSystemPromptChanged = onSystemPromptChanged,
+      emptyStateComposable = emptyStateComposable,
+      sendMessageTrigger = sendMessageTrigger,
+      showImagePicker = showImagePicker,
+      showAudioPicker = showAudioPicker,
+      getActiveSkills = getActiveSkills,
+      topBarExtraActions = {
+        IconButton(onClick = { coroutineScope.launch { drawerState.open() } }) {
+          Icon(
+            imageVector = Icons.Rounded.History,
+            contentDescription = "Conversation history",
+            modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+        IconButton(
+          onClick = { viewModel.toggleRag() },
+          enabled = embeddingReady,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.AutoAwesome,
+            contentDescription = if (ragEnabled) "Disable RAG" else "Enable RAG",
+            modifier = Modifier.size(20.dp),
+            tint = when {
+              !embeddingReady -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+              ragEnabled -> MaterialTheme.colorScheme.primary
+              else -> MaterialTheme.colorScheme.onSurface
+            },
+          )
+        }
+        IconButton(onClick = { showSearchSheet = true }) {
+          Icon(
+            imageVector = Icons.Rounded.Search,
+            contentDescription = "Search conversations",
+            modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+        IconButton(onClick = { showEmbeddingPicker = true }) {
+          Icon(
+            imageVector = Icons.Rounded.Psychology,
+            contentDescription = "Embedding model",
+            modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+      },
+    )
+  }
 }
 
 @Composable
@@ -192,9 +317,16 @@ fun ChatViewWrapper(
   showImagePicker: Boolean = false,
   showAudioPicker: Boolean = false,
   getActiveSkills: () -> List<String> = { emptyList() },
+  topBarExtraActions: @Composable () -> Unit = {},
 ) {
   val context = LocalContext.current
   val task = modelManagerViewModel.getTaskById(id = taskId)!!
+
+  val modelManagerUiState by modelManagerViewModel.uiState.collectAsState()
+  val selectedModel = modelManagerUiState.selectedModel
+  LaunchedEffect(selectedModel.name) {
+    viewModel.loadHistory(selectedModel)
+  }
 
   ChatView(
     task = task,
@@ -306,5 +438,6 @@ fun ChatViewWrapper(
     onSystemPromptChanged = onSystemPromptChanged,
     sendMessageTrigger = sendMessageTrigger,
     showAudioPicker = showAudioPicker,
+    topBarExtraActions = topBarExtraActions,
   )
 }

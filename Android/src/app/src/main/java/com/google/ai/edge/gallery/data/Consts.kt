@@ -42,6 +42,9 @@ const val DEFAULT_MAX_TOKEN = 1024
 const val DEFAULT_TOPK = 64
 const val DEFAULT_TOPP = 0.95f
 const val DEFAULT_TEMPERATURE = 1.0f
+// Cosine distance threshold for RAG retrieval (0 = identical, 1 = orthogonal).
+// Only messages with distance ≤ this value are used as context.
+const val DEFAULT_RAG_MAX_DISTANCE = 0.40f
 val DEFAULT_ACCELERATORS = listOf(Accelerator.GPU)
 val DEFAULT_VISION_ACCELERATOR = Accelerator.GPU
 

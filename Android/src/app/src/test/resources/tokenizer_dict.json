@@ -1,0 +1,30 @@
+{
+  "model": {
+    "vocab": {
+      "▁":    4,
+      "▁the": 5,
+      "▁cat": 6,
+      "▁dog": 7,
+      "▁sat": 8,
+      "▁on":  9,
+      "▁mat": 10,
+      "a":    11,
+      "t":    12,
+      "h":    13,
+      "e":    14,
+      "c":    15,
+      "s":    16,
+      "o":    17,
+      "m":    18,
+      "d":    19,
+      "g":    20
+    },
+    "unk_id": 3
+  },
+  "added_tokens": [
+    {"id": 0, "content": "<pad>"},
+    {"id": 1, "content": "<eos>"},
+    {"id": 2, "content": "<bos>"},
+    {"id": 3, "content": "<unk>"}
+  ]
+}

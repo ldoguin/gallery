@@ -40,6 +40,10 @@ kotlinReflect = "2.2.21"
 moshi = "1.15.2"
 ksp = "2.3.6"
 mlkit-genai-prompt = "1.0.0-beta2"  # Ref: https://developers.google.com/ml-kit/genai/prompt/android/get-started#configure-project
+couchbaseLite = "4.0.3"
+tfliteTaskText = "0.4.4"
+litert = "2.1.0"
+mockito = "5.14.2"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -93,6 +97,12 @@ androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterfa
 moshi-kotlin = { group = "com.squareup.moshi", name = "moshi-kotlin", version.ref = "moshi" }
 moshi-kotlin-codegen = { group = "com.squareup.moshi", name = "moshi-kotlin-codegen", version.ref = "moshi" }
 mlkit-genai-prompt = { group = "com.google.mlkit", name = "genai-prompt", version.ref = "mlkit-genai-prompt" }
+couchbase-lite = { group = "com.couchbase.lite", name = "couchbase-lite-android-ee-ktx", version.ref = "couchbaseLite" }
+couchbase-vector-search-arm64 = { group = "com.couchbase.lite", name = "couchbase-lite-android-vector-search-arm64", version = "2.0.0" }
+couchbase-vector-search-x8664 = { group = "com.couchbase.lite", name = "couchbase-lite-android-vector-search-x86_64", version = "2.0.0" }
+tflite-task-text = { group = "org.tensorflow", name = "tensorflow-lite-task-text", version.ref = "tfliteTaskText" }
+tflite-standalone = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "litert" }
+mockito-core = { group = "org.mockito", name = "mockito-core", version.ref = "mockito" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

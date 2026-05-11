@@ -29,3 +29,7 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Embedding model assets — large binaries that must be set up manually.
+# See CLAUDE.md "Embedding Model Assets" for download/generation instructions.
+app/src/main/assets/embeddings/

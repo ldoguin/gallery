@@ -28,10 +28,18 @@ import com.google.ai.edge.gallery.GalleryLifecycleProvider
 import com.google.ai.edge.gallery.SettingsSerializer
 import com.google.ai.edge.gallery.SkillsSerializer
 import com.google.ai.edge.gallery.UserDataSerializer
+import com.couchbase.lite.CouchbaseLite
+import com.couchbase.lite.Database
+import com.google.ai.edge.gallery.data.ConversationRepository
+import com.google.ai.edge.gallery.data.CouchbaseLiteConversationRepository
 import com.google.ai.edge.gallery.data.DataStoreRepository
+import com.google.ai.edge.gallery.data.DEFAULT_EMBEDDING_MODEL
+import com.google.ai.edge.gallery.data.AVAILABLE_EMBEDDING_MODELS
 import com.google.ai.edge.gallery.data.DefaultDataStoreRepository
 import com.google.ai.edge.gallery.data.DefaultDownloadRepository
 import com.google.ai.edge.gallery.data.DownloadRepository
+import com.google.ai.edge.gallery.data.EmbeddingHelper
+import com.google.ai.edge.gallery.data.EmbeddingModelRepository
 import com.google.ai.edge.gallery.proto.BenchmarkResults
 import com.google.ai.edge.gallery.proto.CutoutCollection
 import com.google.ai.edge.gallery.proto.Settings
@@ -183,4 +191,50 @@ internal object AppModule {
   ): DownloadRepository {
     return DefaultDownloadRepository(context, lifecycleProvider)
   }
+
+  // Provides EmbeddingHelper — model loading is handled by EmbeddingModelRepository at startup.
+  @Provides
+  @Singleton
+  fun provideEmbeddingHelper(@ApplicationContext context: Context): EmbeddingHelper =
+    EmbeddingHelper(context)
+
+  // Provides the Couchbase Lite Database (initialises the SDK first).
+  // enableVectorSearch() MUST be called before any Database is opened.
+  @Provides
+  @Singleton
+  fun provideCouchbaseLiteDatabase(@ApplicationContext context: Context): Database {
+    CouchbaseLite.init(context)
+    try {
+      CouchbaseLite.enableVectorSearch()
+    } catch (e: Exception) {
+      android.util.Log.w("AppModule", "Vector search extension not available: ${e.message}")
+    }
+    return Database("gallery_chat_history")
+  }
+
+  // Provides ConversationRepository — initial vector-index dimension matches the saved model.
+  @Provides
+  @Singleton
+  fun provideConversationRepository(
+    database: Database,
+    embeddingHelper: EmbeddingHelper,
+    dataStoreRepository: DataStoreRepository,
+  ): ConversationRepository {
+    val savedId = dataStoreRepository.readSelectedEmbeddingModelId()
+    val initialDims =
+      AVAILABLE_EMBEDDING_MODELS.find { it.id == savedId }?.dimensions
+        ?: DEFAULT_EMBEDDING_MODEL.dimensions
+    return CouchbaseLiteConversationRepository(database, embeddingHelper, initialDims)
+  }
+
+  // Provides EmbeddingModelRepository — coordinates download, selection, and EmbeddingHelper init.
+  @Provides
+  @Singleton
+  fun provideEmbeddingModelRepository(
+    @ApplicationContext context: Context,
+    embeddingHelper: EmbeddingHelper,
+    conversationRepository: ConversationRepository,
+    dataStoreRepository: DataStoreRepository,
+  ): EmbeddingModelRepository =
+    EmbeddingModelRepository(context, embeddingHelper, conversationRepository, dataStoreRepository)
 }

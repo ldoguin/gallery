@@ -21,9 +21,16 @@ import android.graphics.Bitmap
 import android.util.Log
 import androidx.lifecycle.viewModelScope
 import com.google.ai.edge.gallery.data.ConfigKeys
+import com.google.ai.edge.gallery.data.DEFAULT_RAG_MAX_DISTANCE
+import com.google.ai.edge.gallery.data.ConversationRepository
+import com.google.ai.edge.gallery.data.ConversationSession
+import com.google.ai.edge.gallery.data.EmbeddingModelRepository
 import com.google.ai.edge.gallery.data.Model
+import com.google.ai.edge.gallery.data.ScoredMessage
+import com.google.ai.edge.gallery.data.VectorStoreDebugStats
 import com.google.ai.edge.gallery.data.Task
 import com.google.ai.edge.gallery.runtime.runtimeHelper
+import com.google.ai.edge.gallery.ui.common.chat.ChatMessage
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageAudioClip
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageError
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageLoading
@@ -39,14 +46,35 @@ import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ToolProvider
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val TAG = "AGLlmChatViewModel"
 
 @OptIn(ExperimentalApi::class)
 open class LlmChatViewModelBase() : ChatViewModel() {
+
+  /** Override to load persisted history for [model] (called once per model per ViewModel life). */
+  open fun loadHistory(model: Model) {}
+
+  /** Override to react after a full AGENT response is complete. */
+  open fun onResponseComplete(model: Model) {}
+
+  /** Override to react after a session reset clears all messages. */
+  open fun onSessionReset(model: Model) {}
+
+  /**
+   * Override to augment the raw user [input] before it is sent to the LLM.
+   * The default implementation is a no-op.
+   */
+  open suspend fun augmentInput(model: Model, input: String): String = input
+
   fun generateResponse(
     model: Model,
     input: String,
@@ -193,6 +221,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
                   }
                 }
                 setInProgress(false)
+                onResponseComplete(model)
                 onDone()
               }
             }
@@ -215,9 +244,11 @@ open class LlmChatViewModelBase() : ChatViewModel() {
             model.getBooleanConfigValue(key = ConfigKeys.ENABLE_THINKING, defaultValue = false)
         val extraContext = if (enableThinking) mapOf("enable_thinking" to "true") else null
 
+        val augmentedInput = if (input.isNotEmpty()) augmentInput(model, input) else input
+
         model.runtimeHelper.runInference(
           model = model,
-          input = input,
+          input = augmentedInput,
           images = images,
           audioClips = audioClips,
           resultListener = resultListener,
@@ -258,6 +289,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
     viewModelScope.launch(Dispatchers.Default) {
       setIsResettingSession(true)
       clearAllMessages(model = model)
+      onSessionReset(model)
       stopResponse(model = model)
 
       while (true) {
@@ -341,7 +373,251 @@ open class LlmChatViewModelBase() : ChatViewModel() {
   }
 }
 
-@HiltViewModel class LlmChatViewModel @Inject constructor() : LlmChatViewModelBase()
+@HiltViewModel
+class LlmChatViewModel
+@Inject
+constructor(
+  private val conversationRepository: ConversationRepository,
+  val embeddingModelRepository: EmbeddingModelRepository,
+) : LlmChatViewModelBase() {
+
+  private val loadedModels = mutableSetOf<String>()
+
+  /** Guard that prevents re-persisting messages that are being restored from the DB. */
+  @Volatile private var isLoadingHistory = false
+
+  private val _searchResults = MutableStateFlow<List<ScoredMessage>>(emptyList())
+  val searchResults: StateFlow<List<ScoredMessage>> = _searchResults.asStateFlow()
+
+  private val _ragEnabled = MutableStateFlow(true)
+  val ragEnabled: StateFlow<Boolean> = _ragEnabled.asStateFlow()
+
+  fun toggleRag() { _ragEnabled.value = !_ragEnabled.value }
+
+  private val _sessions = MutableStateFlow<List<ConversationSession>>(emptyList())
+  val sessions: StateFlow<List<ConversationSession>> = _sessions.asStateFlow()
+
+  private val _currentSessionId = MutableStateFlow<String?>(null)
+  val currentSessionId: StateFlow<String?> = _currentSessionId.asStateFlow()
+
+  private val _debugStats = MutableStateFlow<VectorStoreDebugStats?>(null)
+  val debugStats: StateFlow<VectorStoreDebugStats?> = _debugStats.asStateFlow()
+
+  /** Results from the most recent brute-force search (bypasses IVF index). */
+  private val _bruteForceResults = MutableStateFlow<List<ScoredMessage>>(emptyList())
+  val bruteForceResults: StateFlow<List<ScoredMessage>> = _bruteForceResults.asStateFlow()
+
+  /**
+   * Norm of the last embedding produced by the model for a debug probe query.
+   * 0.0 means the model returned a zero vector; null means no probe has run yet.
+   */
+  private val _lastProbeNorm = MutableStateFlow<Double?>(null)
+  val lastProbeNorm: StateFlow<Double?> = _lastProbeNorm.asStateFlow()
+
+  fun searchConversation(query: String, modelId: String) {
+    viewModelScope.launch(Dispatchers.IO) {
+      _searchResults.value =
+        if (query.isBlank() || !embeddingModelRepository.isEmbeddingReady) emptyList()
+        else conversationRepository.searchSimilarWithScores(
+          queryText = query,
+          modelId = modelId,
+          topK = 10,
+        )
+      // Refresh debug stats after every search so counts stay current.
+      _debugStats.value = conversationRepository.getDebugStats()
+    }
+  }
+
+  fun refreshDebugStats() {
+    viewModelScope.launch(Dispatchers.IO) {
+      _debugStats.value = conversationRepository.getDebugStats()
+    }
+  }
+
+  fun reEmbedZeroVectors() {
+    viewModelScope.launch(Dispatchers.IO) {
+      conversationRepository.reEmbedZeroVectors()
+      _debugStats.value = conversationRepository.getDebugStats()
+    }
+  }
+
+  fun reEmbedAll() {
+    viewModelScope.launch(Dispatchers.IO) {
+      val count = conversationRepository.reEmbedAll()
+      Log.i(TAG, "reEmbedAll: updated $count messages")
+      _debugStats.value = conversationRepository.getDebugStats()
+    }
+  }
+
+  fun runBruteForceSearch(query: String) {
+    viewModelScope.launch(Dispatchers.IO) {
+      _bruteForceResults.value = conversationRepository.searchBruteForce(queryText = query, topK = 10)
+    }
+  }
+
+  /**
+   * Embeds [text] and stores its L2 norm in [lastProbeNorm].
+   * Lets the debug UI immediately check whether the embedding model is producing real vectors.
+   */
+  fun probeEmbedding(text: String) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val emb = embeddingModelRepository.embed(text)
+      _lastProbeNorm.value = emb.fold(0.0) { acc, v -> acc + v * v }.let { Math.sqrt(it) }
+    }
+  }
+
+  fun clearSearch() {
+    _searchResults.value = emptyList()
+  }
+
+  init {
+    // When the embedding model switches, the DB is already cleared by EmbeddingModelRepository.
+    // Reset in-memory state so the next loadHistory() call fetches a fresh (empty) history.
+    viewModelScope.launch {
+      embeddingModelRepository.switchEvents.collect {
+        loadedModels.clear()
+        clearAllMessages()
+        _sessions.value = emptyList()
+        _currentSessionId.value = null
+        _debugStats.value = null
+      }
+    }
+  }
+
+  /**
+   * Loads persisted history for [model].
+   * Resumes the most recent session if one exists; otherwise prepares a new session ID.
+   */
+  override fun loadHistory(model: Model) {
+    if (model.name.isEmpty() || model.name in loadedModels) return
+    loadedModels.add(model.name)
+    viewModelScope.launch(Dispatchers.IO) {
+      val existingSessions = conversationRepository.getSessions(model.name)
+      _sessions.value = existingSessions
+
+      if (existingSessions.isEmpty()) {
+        _currentSessionId.value = UUID.randomUUID().toString()
+        return@launch
+      }
+
+      val latest = existingSessions.first()
+      _currentSessionId.value = latest.sessionId
+
+      isLoadingHistory = true
+      val history = conversationRepository.getMessagesForSession(latest.sessionId)
+      history.forEach { msg -> addMessage(model, msg) }
+      isLoadingHistory = false
+    }
+  }
+
+  /** Persist USER text messages immediately when they are added. */
+  override fun onMessageAdded(model: Model, message: ChatMessage) {
+    if (isLoadingHistory) return
+    val sessionId = _currentSessionId.value ?: return
+    if (message is ChatMessageText && message.side == ChatSide.USER) {
+      viewModelScope.launch(Dispatchers.IO) {
+        conversationRepository.saveMessage(model.name, sessionId, message)
+        _sessions.value = conversationRepository.getSessions(model.name)
+      }
+    }
+  }
+
+  /** Persist the completed AGENT reply after response streaming finishes. */
+  override fun onResponseComplete(model: Model) {
+    val last = getLastMessage(model)
+    val sessionId = _currentSessionId.value ?: return
+    if (last is ChatMessageText && last.side == ChatSide.AGENT) {
+      viewModelScope.launch(Dispatchers.IO) {
+        conversationRepository.saveMessage(model.name, sessionId, last)
+      }
+    }
+  }
+
+  /**
+   * Retrieves semantically similar past messages and prepends them as context before
+   * the user's current [input] is sent to the LLM.
+   *
+   * Skipped when the embedding model is not yet loaded or no similar messages exist.
+   */
+  override suspend fun augmentInput(model: Model, input: String): String {
+    if (!_ragEnabled.value) {
+      Log.d(TAG, "RAG: disabled by user, skipping augmentation")
+      return input
+    }
+    if (!embeddingModelRepository.isEmbeddingReady) {
+      Log.d(TAG, "RAG: embedding model not ready, skipping augmentation")
+      return input
+    }
+    val maxDistance = model.getFloatConfigValue(
+      key = ConfigKeys.RAG_MAX_DISTANCE,
+      defaultValue = DEFAULT_RAG_MAX_DISTANCE,
+    )
+    val hits = withContext(Dispatchers.IO) {
+      conversationRepository.searchSimilar(
+        queryText = input,
+        modelId = model.name,
+        topK = 5,
+        maxDistance = maxDistance,
+      )
+    }
+    Log.d(TAG, "RAG: query='$input' hits=${hits.size}")
+    if (hits.isEmpty()) return input
+    val contextBlock = buildString {
+      appendLine("Relevant prior conversation:")
+      hits.forEach { msg ->
+        val label = if (msg.side == com.google.ai.edge.gallery.ui.common.chat.ChatSide.USER) "User" else "Assistant"
+        appendLine("$label: ${msg.content}")
+      }
+      appendLine()
+    }
+    Log.d(TAG, "RAG: augmented prompt:\n$contextBlock$input")
+    return "$contextBlock$input"
+  }
+
+  /**
+   * "New chat": generates a fresh session ID so the next messages go into a new session.
+   * Old sessions are preserved and visible in the history panel.
+   */
+  override fun onSessionReset(model: Model) {
+    _currentSessionId.value = UUID.randomUUID().toString()
+    viewModelScope.launch(Dispatchers.IO) {
+      _sessions.value = conversationRepository.getSessions(model.name)
+    }
+  }
+
+  /**
+   * Loads messages from an existing [sessionId] into the chat view for [model].
+   * Clears the current in-memory message list and replaces it with the session's messages.
+   * Does not reset the LLM runtime context.
+   */
+  fun switchToSession(sessionId: String, model: Model) {
+    _currentSessionId.value = sessionId
+    loadedModels.remove(model.name)
+    clearAllMessages(model)
+    viewModelScope.launch(Dispatchers.IO) {
+      isLoadingHistory = true
+      val messages = conversationRepository.getMessagesForSession(sessionId)
+      messages.forEach { msg -> addMessage(model, msg) }
+      isLoadingHistory = false
+    }
+  }
+
+  /**
+   * Permanently deletes [sessionId] from the DB.
+   * If the deleted session was active, starts a new session.
+   */
+  fun deleteSession(sessionId: String, model: Model) {
+    viewModelScope.launch(Dispatchers.IO) {
+      conversationRepository.deleteSession(sessionId)
+      val updated = conversationRepository.getSessions(model.name)
+      _sessions.value = updated
+      if (_currentSessionId.value == sessionId) {
+        _currentSessionId.value = UUID.randomUUID().toString()
+        clearAllMessages(model)
+      }
+    }
+  }
+}
 
 @HiltViewModel class LlmAskImageViewModel @Inject constructor() : LlmChatViewModelBase()
 

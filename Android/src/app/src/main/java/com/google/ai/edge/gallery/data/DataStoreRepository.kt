@@ -109,6 +109,12 @@ interface DataStoreRepository {
 
   /** Returns whether a promo with the specified ID has been viewed. */
   fun hasViewedPromo(promoId: String): Boolean
+
+  /** Persists the selected embedding model ID. */
+  fun saveSelectedEmbeddingModelId(id: String)
+
+  /** Returns the persisted embedding model ID, or empty string if none saved. */
+  fun readSelectedEmbeddingModelId(): String
 }
 
 /** Repository for managing data using Proto DataStore. */
@@ -432,5 +438,17 @@ class DefaultDataStoreRepository(
       val settings = dataStore.data.first()
       settings.viewedPromoIdList.contains(promoId)
     }
+  }
+
+  override fun saveSelectedEmbeddingModelId(id: String) {
+    runBlocking {
+      dataStore.updateData { settings ->
+        settings.toBuilder().setSelectedEmbeddingModelId(id).build()
+      }
+    }
+  }
+
+  override fun readSelectedEmbeddingModelId(): String {
+    return runBlocking { dataStore.data.first().selectedEmbeddingModelId }
   }
 }

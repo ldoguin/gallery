@@ -62,7 +62,11 @@ abstract class ChatViewModel() : ViewModel() {
     }
     newMessages.add(message)
     _uiState.update { _uiState.value.copy(messagesByModel = newMessagesByModel) }
+    onMessageAdded(model, message)
   }
+
+  /** No-op hook invoked after every [addMessage] call. Subclasses may override to persist messages. */
+  protected open fun onMessageAdded(model: Model, message: ChatMessage) {}
 
   fun insertMessageAfter(model: Model, anchorMessage: ChatMessage, messageToAdd: ChatMessage) {
     val newMessagesByModel = _uiState.value.messagesByModel.toMutableMap()
@@ -103,6 +107,11 @@ abstract class ChatViewModel() : ViewModel() {
     val newMessagesByModel = _uiState.value.messagesByModel.toMutableMap()
     newMessagesByModel[model.name] = mutableListOf()
     _uiState.update { _uiState.value.copy(messagesByModel = newMessagesByModel) }
+  }
+
+  /** Clears messages for every model (e.g. after an embedding model switch). */
+  fun clearAllMessages() {
+    _uiState.update { it.copy(messagesByModel = mapOf()) }
   }
 
   fun getLastMessage(model: Model): ChatMessage? {

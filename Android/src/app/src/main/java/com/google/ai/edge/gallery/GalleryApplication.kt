@@ -17,16 +17,22 @@
 package com.google.ai.edge.gallery
 
 import android.app.Application
+import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import com.google.ai.edge.gallery.data.DataStoreRepository
+import com.google.ai.edge.gallery.data.EmbeddingModelRepository
 import com.google.ai.edge.gallery.ui.theme.ThemeSettings
 import com.google.firebase.FirebaseApp
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 @HiltAndroidApp
 class GalleryApplication : Application() {
 
   @Inject lateinit var dataStoreRepository: DataStoreRepository
+  @Inject lateinit var embeddingModelRepository: EmbeddingModelRepository
 
   override fun onCreate() {
     super.onCreate()
@@ -35,5 +41,11 @@ class GalleryApplication : Application() {
     ThemeSettings.themeOverride.value = dataStoreRepository.readTheme()
 
     FirebaseApp.initializeApp(this)
+
+    // Download the saved embedding model (if not on disk) and load it into EmbeddingHelper.
+    // This runs in the background; embed() returns zero vectors until the model is ready.
+    ProcessLifecycleOwner.get().lifecycleScope.launch(Dispatchers.IO) {
+      embeddingModelRepository.initializeWithSavedModel()
+    }
   }
 }

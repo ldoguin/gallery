@@ -68,6 +68,17 @@ android {
     compose = true
     buildConfig = true
   }
+  splits {
+    abi {
+      isEnable = true
+      reset()
+      include("arm64-v8a", "x86_64")
+      isUniversalApk = false
+    }
+  }
+  testOptions {
+    unitTests.isReturnDefaultValues = true
+  }
 }
 
 dependencies {
@@ -92,9 +103,16 @@ dependencies {
   implementation(libs.litertlm)
   implementation(libs.commonmark)
   implementation(libs.richtext)
-  implementation(libs.tflite)
-  implementation(libs.tflite.gpu)
-  implementation(libs.tflite.support)
+  implementation(libs.tflite) {
+    exclude(group = "org.tensorflow", module = "tensorflow-lite-api")
+  }
+  implementation(libs.tflite.gpu) {
+    exclude(group = "org.tensorflow", module = "tensorflow-lite-api")
+  }
+  implementation(libs.tflite.support) {
+    exclude(group = "org.tensorflow", module = "tensorflow-lite-api")
+  }
+  implementation(libs.tflite.standalone)
   implementation(libs.camerax.core)
   implementation(libs.camerax.camera2)
   implementation(libs.camerax.lifecycle)
@@ -112,6 +130,7 @@ dependencies {
   implementation(libs.moshi.kotlin)
   kapt(libs.hilt.android.compiler)
   testImplementation(libs.junit)
+  testImplementation(libs.mockito.core)
   androidTestImplementation(libs.androidx.junit)
   androidTestImplementation(libs.androidx.espresso.core)
   androidTestImplementation(platform(libs.androidx.compose.bom))
@@ -121,6 +140,9 @@ dependencies {
   debugImplementation(libs.androidx.ui.test.manifest)
   ksp(libs.moshi.kotlin.codegen)
   implementation(libs.mlkit.genai.prompt)
+  implementation(libs.couchbase.lite)
+  implementation(libs.couchbase.vector.search.arm64)
+  //implementation(libs.couchbase.vector.search.x8664)
 }
 
 protobuf {

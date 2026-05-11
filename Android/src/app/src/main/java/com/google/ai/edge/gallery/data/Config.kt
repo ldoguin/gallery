@@ -76,6 +76,7 @@ object ConfigKeys {
   val PREFILL_TOKENS = ConfigKey("prefill_tokens", "Prefill tokens")
   val DECODE_TOKENS = ConfigKey("decode_tokens", "Decode tokens")
   val NUMBER_OF_RUNS = ConfigKey("number_of_runs", "Number of runs")
+  val RAG_MAX_DISTANCE = ConfigKey("rag_max_distance", "RAG similarity threshold")
 }
 
 /**
@@ -268,6 +269,14 @@ fun createLlmChatConfigs(
           defaultValue = accelerators[0].label,
           options = accelerators.map { it.label },
         ),
+        NumberSliderConfig(
+          key = ConfigKeys.RAG_MAX_DISTANCE,
+          sliderMin = 0.0f,
+          sliderMax = 1.0f,
+          defaultValue = DEFAULT_RAG_MAX_DISTANCE,
+          valueType = ValueType.FLOAT,
+          needReinitialization = false,
+        ),
       )
       .toMutableList()
 
@@ -292,6 +301,14 @@ fun createLlmChatConfigsForNpuModel(
       key = ConfigKeys.ACCELERATOR,
       defaultValue = accelerators[0].label,
       options = accelerators.map { it.label },
+    ),
+    NumberSliderConfig(
+      key = ConfigKeys.RAG_MAX_DISTANCE,
+      sliderMin = 0.0f,
+      sliderMax = 1.0f,
+      defaultValue = DEFAULT_RAG_MAX_DISTANCE,
+      valueType = ValueType.FLOAT,
+      needReinitialization = false,
     ),
   )
 }
@@ -327,6 +344,14 @@ fun createAICoreConfigs(
       key = ConfigKeys.ACCELERATOR,
       defaultValue = accelerators[0].label,
       options = accelerators.map { it.label },
+    ),
+    NumberSliderConfig(
+      key = ConfigKeys.RAG_MAX_DISTANCE,
+      sliderMin = 0.0f,
+      sliderMax = 1.0f,
+      defaultValue = DEFAULT_RAG_MAX_DISTANCE,
+      valueType = ValueType.FLOAT,
+      needReinitialization = false,
     ),
   )
 }

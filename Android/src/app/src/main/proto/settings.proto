@@ -78,6 +78,9 @@ message Settings {
   // copybara:strip_end
 
   repeated string viewed_promo_id = 10;
+
+  // ID of the embedding model chosen for chat-history vector search.
+  string selected_embedding_model_id = 11;
 }
 
 message UserData {

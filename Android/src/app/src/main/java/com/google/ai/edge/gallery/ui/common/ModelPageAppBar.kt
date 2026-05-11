@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -83,6 +82,8 @@ fun ModelPageAppBar(
   allowEditingSystemPrompt: Boolean = false,
   curSystemPrompt: String = "",
   onSystemPromptChanged: (String) -> Unit = {},
+  /** Optional extra icon buttons rendered before the config / reset buttons. */
+  extraActions: @Composable () -> Unit = {},
 ) {
   var showConfigDialog by remember { mutableStateOf(false) }
   val modelManagerUiState by modelManagerViewModel.uiState.collectAsState()
@@ -143,59 +144,55 @@ fun ModelPageAppBar(
     },
     // The config button for the model (if existed).
     actions = {
+      extraActions()
       val downloadSucceeded = curDownloadStatus?.status == ModelDownloadStatusType.SUCCEEDED
       val showConfigButton = model.configs.isNotEmpty() && downloadSucceeded
       val showResetSessionButton = canShowResetSessionButton && downloadSucceeded
-      Box(modifier = Modifier.size(42.dp), contentAlignment = Alignment.Center) {
-        var configButtonOffset = 0.dp
-        if (showConfigButton && canShowResetSessionButton) {
-          configButtonOffset = (-40).dp
+      if (showConfigButton) {
+        val enableConfigButton = !isModelInitializing && !inProgress && isModelInitialized
+        IconButton(
+          onClick = { showConfigDialog = true },
+          enabled = enableConfigButton,
+          modifier = Modifier.alpha(if (!enableConfigButton) 0.5f else 1f),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Tune,
+            contentDescription = stringResource(R.string.cd_model_settings_icon),
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(20.dp),
+          )
         }
-        if (showConfigButton) {
-          val enableConfigButton = !isModelInitializing && !inProgress && isModelInitialized
-          IconButton(
-            onClick = { showConfigDialog = true },
-            enabled = enableConfigButton,
-            modifier =
-              Modifier.offset(x = configButtonOffset).alpha(if (!enableConfigButton) 0.5f else 1f),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Tune,
-              contentDescription = stringResource(R.string.cd_model_settings_icon),
-              tint = MaterialTheme.colorScheme.onSurface,
-              modifier = Modifier.size(20.dp),
-            )
-          }
-        }
-        if (showResetSessionButton) {
-          if (isResettingSession) {
+      }
+      if (showResetSessionButton) {
+        if (isResettingSession) {
+          Box(modifier = Modifier.size(42.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(
               trackColor = MaterialTheme.colorScheme.surfaceVariant,
               strokeWidth = 2.dp,
               modifier = Modifier.size(16.dp),
             )
-          } else {
-            val enableResetButton =
-              !isModelInitializing && !modelPreparing && !inProgress && isModelInitialized
-            IconButton(
-              onClick = { onResetSessionClicked(model) },
-              enabled = enableResetButton,
-              modifier = Modifier.alpha(if (!enableResetButton) 0.5f else 1f),
+          }
+        } else {
+          val enableResetButton =
+            !isModelInitializing && !modelPreparing && !inProgress && isModelInitialized
+          IconButton(
+            onClick = { onResetSessionClicked(model) },
+            enabled = enableResetButton,
+            modifier = Modifier.alpha(if (!enableResetButton) 0.5f else 1f),
+          ) {
+            Box(
+              modifier =
+                Modifier.size(32.dp)
+                  .clip(CircleShape)
+                  .background(MaterialTheme.colorScheme.surfaceContainer),
+              contentAlignment = Alignment.Center,
             ) {
-              Box(
-                modifier =
-                  Modifier.size(32.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainer),
-                contentAlignment = Alignment.Center,
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.MapsUgc,
-                  contentDescription = stringResource(R.string.cd_reset_session_icon),
-                  tint = MaterialTheme.colorScheme.onSurface,
-                  modifier = Modifier.size(20.dp),
-                )
-              }
+              Icon(
+                imageVector = Icons.Rounded.MapsUgc,
+                contentDescription = stringResource(R.string.cd_reset_session_icon),
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp),
+              )
             }
           }
         }
